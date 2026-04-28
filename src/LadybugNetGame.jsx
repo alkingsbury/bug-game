@@ -1,13 +1,14 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { Sky, Text, RoundedBox, Sparkles, Environment } from "@react-three/drei";
+import { Sky, Text } from "@react-three/drei";
 import * as THREE from "three";
 
-const BASE_BUG_COUNT = 16;
-const PLAY_AREA = 18;
+const PLAY_AREA = 16;
 const GAME_TIME = 75;
 const GOOD_POINTS = 10;
 const BAD_POINTS = -8;
+const NET_CATCH_RADIUS = 3.2;
+const PLAYER_CATCH_RADIUS = 3.8;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -30,89 +31,113 @@ function playTone(type = "good") {
     if (type === "good") {
       osc.type = "triangle";
       osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(990, ctx.currentTime + 0.12);
+      osc.frequency.exponentialRampToValueAtTime(960, ctx.currentTime + 0.1);
       gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.09, ctx.currentTime + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.07, ctx.currentTime + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.15);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.15);
+    } else if (type === "bad") {
+      osc.type = "sawtooth";
+      osc.frequency.setValueAtTime(290, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(160, ctx.currentTime + 0.14);
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.055, ctx.currentTime + 0.01);
       gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18);
       osc.start();
       osc.stop(ctx.currentTime + 0.18);
-    } else if (type === "bad") {
-      osc.type = "sawtooth";
-      osc.frequency.setValueAtTime(320, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(180, ctx.currentTime + 0.16);
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.2);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.2);
-    } else {
-      osc.type = "square";
-      osc.frequency.setValueAtTime(220, ctx.currentTime);
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.05, ctx.currentTime + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.3);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.3);
     }
 
-    setTimeout(() => ctx.close(), 350);
+    setTimeout(() => ctx.close(), 250);
   } catch {
     // ignore audio failures
   }
 }
 
-function Bug({ bug, level, onSelect }) {
+function CatchParticles({ burst }) {
+  const group = useRef();
+  const particles = useMemo(() => {
+    return Array.from({ length: 10 }, (_, i) => ({
+      id: i,
+      velocity: new THREE.Vector3(randomRange(-1.2, 1.2), randomRange(0.4, 1.6), randomRange(-1.2, 1.2)),
+      size: randomRange(0.08, 0.16),
+    }));
+  }, [burst.id]);
+
+  useFrame((_, delta) => {
+    if (!group.current) return;
+    group.current.children.forEach((child, index) => {
+      const p = particles[index];
+      child.position.x += p.velocity.x * delta;
+      child.position.y += p.velocity.y * delta;
+      child.position.z += p.velocity.z * delta;
+      child.scale.multiplyScalar(0.95);
+      child.material.opacity = Math.max(0, child.material.opacity - delta * 2.2);
+    });
+  });
+
+  return (
+    <group ref={group} position={burst.position}>
+      {particles.map((p) => (
+        <mesh key={p.id}>
+          <sphereGeometry args={[p.size, 8, 8]} />
+          <meshBasicMaterial color={burst.color} transparent opacity={0.9} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+function Bug({ bug, level, onSelect, registerBugRef }) {
   const ref = useRef();
   const phase = useRef(Math.random() * Math.PI * 2);
-  const velocity = useRef(
-    new THREE.Vector3(randomRange(-1.1, 1.1), randomRange(-0.12, 0.12), randomRange(-1.1, 1.1))
-  );
+  const velocity = useRef(new THREE.Vector3(randomRange(-0.9, 0.9), randomRange(-0.05, 0.05), randomRange(-0.9, 0.9)));
+
+  useEffect(() => {
+    registerBugRef(bug.id, ref);
+    return () => registerBugRef(bug.id, null);
+  }, [bug.id, registerBugRef]);
 
   useFrame((state, delta) => {
     if (!ref.current || bug.caught) return;
 
     const t = state.clock.elapsedTime + phase.current;
     const pos = ref.current.position;
-    const speedMult = 1 + level * 0.12 + (bug.behavior === "dart" ? 0.45 : 0);
+    const speedMult = 1 + level * 0.1 + (bug.behavior === "dart" ? 0.25 : 0);
 
     if (bug.behavior === "wander") {
-      velocity.current.x += Math.sin(t * 0.9) * 0.006;
-      velocity.current.z += Math.cos(t * 1.2) * 0.006;
+      velocity.current.x += Math.sin(t * 0.9) * 0.004;
+      velocity.current.z += Math.cos(t * 1.1) * 0.004;
     }
 
     if (bug.behavior === "dart") {
-      velocity.current.x += Math.sin(t * 3.5) * 0.025;
-      velocity.current.z += Math.cos(t * 3.1) * 0.025;
+      velocity.current.x += Math.sin(t * 2.8) * 0.013;
+      velocity.current.z += Math.cos(t * 2.6) * 0.013;
     }
 
     if (bug.behavior === "hover") {
       velocity.current.x *= 0.995;
       velocity.current.z *= 0.995;
-      pos.y += Math.sin(t * 4.5) * 0.014;
     }
 
-    velocity.current.clamp(
-      new THREE.Vector3(-1.9, -0.3, -1.9),
-      new THREE.Vector3(1.9, 0.3, 1.9)
-    );
+    velocity.current.clamp(new THREE.Vector3(-1.35, -0.12, -1.35), new THREE.Vector3(1.35, 0.12, 1.35));
 
     pos.x += velocity.current.x * delta * speedMult;
     pos.z += velocity.current.z * delta * speedMult;
     pos.y += velocity.current.y * delta;
-    pos.y += Math.sin(t * 6) * 0.01;
+    pos.y += Math.sin(t * 5) * 0.004;
 
     if (pos.x > PLAY_AREA || pos.x < -PLAY_AREA) velocity.current.x *= -1;
     if (pos.z > PLAY_AREA || pos.z < -PLAY_AREA) velocity.current.z *= -1;
-    if (pos.y > 4.2 || pos.y < 1.0) velocity.current.y *= -1;
+    if (pos.y > 2.0 || pos.y < 0.75) velocity.current.y *= -1;
+    pos.y = clamp(pos.y, 0.75, 2.0);
 
-    ref.current.rotation.y += delta * 5.5;
-    ref.current.rotation.z = Math.sin(t * 12) * 0.3;
-    ref.current.rotation.x = Math.cos(t * 10) * 0.12;
+    ref.current.rotation.y += delta * 4;
+    ref.current.rotation.z = Math.sin(t * 9) * 0.18;
   });
 
-  const shellColor = bug.type === "good" ? "#d91e28" : "#ff8c1a";
+  const shellColor = bug.type === "good" ? "#dc2626" : "#f97316";
   const dotColor = bug.type === "good" ? "#111111" : "#7a2e00";
-  const glowColor = bug.type === "good" ? "#ff6b6b" : "#ffcf7d";
 
   return (
     <group
@@ -120,52 +145,55 @@ function Bug({ bug, level, onSelect }) {
       position={bug.position}
       onClick={(e) => {
         e.stopPropagation();
-        onSelect(bug.id, bug.type);
+        onSelect(bug.id, bug.type, ref.current?.position);
       }}
     >
-      <mesh castShadow>
-        <sphereGeometry args={[0.32, 24, 24]} />
-        <meshStandardMaterial color={shellColor} roughness={0.38} metalness={0.18} emissive={glowColor} emissiveIntensity={0.18} />
+      <mesh visible={false}>
+        <sphereGeometry args={[2.4, 8, 8]} />
+        <meshBasicMaterial transparent opacity={0} />
       </mesh>
 
-      <mesh position={[0, 0, 0.22]} castShadow>
-        <sphereGeometry args={[0.11, 18, 18]} />
-        <meshStandardMaterial color="#111111" roughness={0.8} />
+      <mesh castShadow={false}>
+        <sphereGeometry args={[0.42, 16, 16]} />
+        <meshStandardMaterial color={shellColor} roughness={0.45} />
       </mesh>
 
-      <mesh position={[0, 0, 0.01]} rotation={[0, 0, Math.PI / 2]}>
-        <cylinderGeometry args={[0.012, 0.012, 0.62, 8]} />
+      <mesh position={[0, 0, 0.29]}>
+        <sphereGeometry args={[0.13, 12, 12]} />
         <meshStandardMaterial color="#111111" />
       </mesh>
 
-      {[-0.12, 0.12].map((x, i) => (
-        <mesh key={i} position={[x, 0.08, 0.26]}>
-          <sphereGeometry args={[0.045, 10, 10]} />
-          <meshStandardMaterial color={dotColor} />
-        </mesh>
-      ))}
+      <mesh position={[0, 0, 0.03]} rotation={[0, 0, Math.PI / 2]}>
+        <cylinderGeometry args={[0.012, 0.012, 0.78, 6]} />
+        <meshStandardMaterial color="#111111" />
+      </mesh>
+
       {[-0.16, 0.16].map((x, i) => (
-        <mesh key={`b${i}`} position={[x, -0.06, 0.19]}>
-          <sphereGeometry args={[0.04, 10, 10]} />
+        <mesh key={i} position={[x, 0.1, 0.32]}>
+          <sphereGeometry args={[0.055, 8, 8]} />
+          <meshStandardMaterial color={dotColor} />
+        </mesh>
+      ))}
+      {[-0.2, 0.2].map((x, i) => (
+        <mesh key={`b${i}`} position={[x, -0.08, 0.24]}>
+          <sphereGeometry args={[0.05, 8, 8]} />
           <meshStandardMaterial color={dotColor} />
         </mesh>
       ))}
 
-      <mesh position={[-0.33, 0.05, 0]} rotation={[0, 0, 0.35]} castShadow>
-        <sphereGeometry args={[0.15, 12, 12]} />
-        <meshStandardMaterial transparent opacity={0.52} color="#e4f3ff" emissive="#c3e6ff" emissiveIntensity={0.2} />
+      <mesh position={[-0.43, 0.04, 0]} rotation={[0, 0, 0.35]}>
+        <sphereGeometry args={[0.18, 8, 8]} />
+        <meshBasicMaterial transparent opacity={0.45} color="#dff3ff" />
       </mesh>
-      <mesh position={[0.33, 0.05, 0]} rotation={[0, 0, -0.35]} castShadow>
-        <sphereGeometry args={[0.15, 12, 12]} />
-        <meshStandardMaterial transparent opacity={0.52} color="#e4f3ff" emissive="#c3e6ff" emissiveIntensity={0.2} />
+      <mesh position={[0.43, 0.04, 0]} rotation={[0, 0, -0.35]}>
+        <sphereGeometry args={[0.18, 8, 8]} />
+        <meshBasicMaterial transparent opacity={0.45} color="#dff3ff" />
       </mesh>
-
-      <pointLight distance={2.8} intensity={0.6} color={glowColor} />
     </group>
   );
 }
 
-function Player({ swinging, onNetPosition, level }) {
+function Player({ swinging, onNetPosition, onPlayerPosition, level }) {
   const group = useRef();
   const netRef = useRef();
   const keys = useRef({});
@@ -196,8 +224,7 @@ function Player({ swinging, onNetPosition, level }) {
     if (keys.current["d"] || keys.current["arrowright"]) move.x += 1;
 
     move.normalize();
-    const playerSpeed = 6 + level * 0.25;
-    velocity.current.lerp(move.multiplyScalar(playerSpeed), 0.12);
+    velocity.current.lerp(move.multiplyScalar(6.6 + level * 0.2), 0.12);
 
     group.current.position.x = clamp(group.current.position.x + velocity.current.x * delta, -PLAY_AREA + 0.8, PLAY_AREA - 0.8);
     group.current.position.z = clamp(group.current.position.z + velocity.current.z * delta, -PLAY_AREA + 0.8, PLAY_AREA - 0.8);
@@ -207,139 +234,51 @@ function Player({ swinging, onNetPosition, level }) {
       group.current.rotation.y = THREE.MathUtils.lerp(group.current.rotation.y, targetRot, 0.12);
     }
 
-    const swingAngle = swinging ? -1.7 + Math.sin(state.clock.elapsedTime * 24) * 0.18 : -0.35;
-    netRef.current.rotation.z = THREE.MathUtils.lerp(netRef.current.rotation.z, swingAngle, 0.2);
+    const swingAngle = swinging ? -1.75 + Math.sin(state.clock.elapsedTime * 28) * 0.14 : -0.35;
+    netRef.current.rotation.z = THREE.MathUtils.lerp(netRef.current.rotation.z, swingAngle, 0.24);
 
-    const worldPos = new THREE.Vector3();
-    netRef.current.getWorldPosition(worldPos);
-    onNetPosition(worldPos);
+    const netPos = new THREE.Vector3();
+    const playerPos = new THREE.Vector3();
+    netRef.current.getWorldPosition(netPos);
+    group.current.getWorldPosition(playerPos);
+    onNetPosition(netPos);
+    onPlayerPosition(playerPos);
 
-    const camTarget = new THREE.Vector3(group.current.position.x, 9.5, group.current.position.z + 10.5);
-    state.camera.position.lerp(camTarget, 0.08);
-    state.camera.lookAt(group.current.position.x, 1.6, group.current.position.z - 1);
+    state.camera.position.lerp(new THREE.Vector3(group.current.position.x, 7.8, group.current.position.z + 10), 0.08);
+    state.camera.lookAt(group.current.position.x, 1.2, group.current.position.z - 1);
   });
 
   return (
     <group ref={group} position={[0, 0, 10]}>
-      <mesh position={[0, 0.95, 0]} castShadow>
-        <capsuleGeometry args={[0.45, 1.3, 8, 16]} />
-        <meshStandardMaterial color="#2563eb" roughness={0.55} metalness={0.1} />
+      <mesh position={[0, 0.95, 0]}>
+        <capsuleGeometry args={[0.45, 1.3, 6, 12]} />
+        <meshStandardMaterial color="#2563eb" roughness={0.6} />
       </mesh>
-      <mesh position={[0, 1.95, 0]} castShadow>
-        <sphereGeometry args={[0.34, 22, 22]} />
+      <mesh position={[0, 1.95, 0]}>
+        <sphereGeometry args={[0.34, 16, 16]} />
         <meshStandardMaterial color="#f3c796" />
       </mesh>
 
-      <group ref={netRef} position={[0.82, 1.3, 0.65]}>
-        <mesh rotation={[0, 0, 0.45]} castShadow>
-          <cylinderGeometry args={[0.05, 0.06, 1.55, 12]} />
+      <group ref={netRef} position={[1.0, 1.16, 0.8]}>
+        <mesh rotation={[0, 0, 0.45]}>
+          <cylinderGeometry args={[0.05, 0.06, 1.75, 8]} />
           <meshStandardMaterial color="#9a6b39" roughness={0.85} />
         </mesh>
-        <mesh position={[0.46, 0.7, 0]} rotation={[Math.PI / 2, 0, 0]} castShadow>
-          <torusGeometry args={[0.55, 0.05, 18, 40]} />
-          <meshStandardMaterial color="#e2e8f0" metalness={0.6} roughness={0.28} />
+        <mesh position={[0.62, 0.8, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.82, 0.06, 12, 32]} />
+          <meshStandardMaterial color="#e2e8f0" roughness={0.25} />
         </mesh>
-        <mesh position={[0.46, 0.7, 0]} rotation={[Math.PI / 2, 0, 0]}>
-          <torusGeometry args={[0.46, 0.018, 12, 32]} />
-          <meshStandardMaterial transparent opacity={0.45} color="#a5d8ff" emissive="#7dd3fc" emissiveIntensity={0.3} />
+        <mesh position={[0.62, 0.8, 0]} rotation={[Math.PI / 2, 0, 0]}>
+          <torusGeometry args={[0.65, 0.02, 8, 24]} />
+          <meshBasicMaterial transparent opacity={0.35} color="#93c5fd" />
         </mesh>
+        {swinging && (
+          <mesh position={[0.62, 0.8, 0]} rotation={[Math.PI / 2, 0, 0]}>
+            <sphereGeometry args={[1.75, 12, 12]} />
+            <meshBasicMaterial color="#60a5fa" transparent opacity={0.15} />
+          </mesh>
+        )}
       </group>
-    </group>
-  );
-}
-
-function GrassTufts() {
-  const tufts = useMemo(() => {
-    return Array.from({ length: 140 }, (_, i) => ({
-      id: i,
-      position: [randomRange(-PLAY_AREA - 4, PLAY_AREA + 4), 0.18, randomRange(-PLAY_AREA - 4, PLAY_AREA + 4)],
-      rotation: randomRange(0, Math.PI),
-      scale: randomRange(0.7, 1.5),
-    }));
-  }, []);
-
-  return (
-    <group>
-      {tufts.map((t) => (
-        <mesh key={t.id} position={t.position} rotation={[0, t.rotation, 0]} scale={t.scale} castShadow>
-          <coneGeometry args={[0.14, 0.55, 5]} />
-          <meshStandardMaterial color="#4c9a42" roughness={1} />
-        </mesh>
-      ))}
-    </group>
-  );
-}
-
-function Flowers() {
-  const flowers = useMemo(() => {
-    return Array.from({ length: 38 }, (_, i) => ({
-      id: i,
-      position: [randomRange(-PLAY_AREA - 2, PLAY_AREA + 2), 0.05, randomRange(-PLAY_AREA - 2, PLAY_AREA + 2)],
-      petal: ["#ffd6e7", "#fff1a6", "#d8c6ff"][i % 3],
-    }));
-  }, []);
-
-  return (
-    <group>
-      {flowers.map((f) => (
-        <group key={f.id} position={f.position}>
-          <mesh position={[0, 0.18, 0]}>
-            <cylinderGeometry args={[0.02, 0.02, 0.35, 6]} />
-            <meshStandardMaterial color="#3f8f3f" />
-          </mesh>
-          <mesh position={[0, 0.38, 0]}>
-            <sphereGeometry args={[0.08, 10, 10]} />
-            <meshStandardMaterial color={f.petal} emissive={f.petal} emissiveIntensity={0.12} />
-          </mesh>
-          <mesh position={[0, 0.38, 0]}>
-            <sphereGeometry args={[0.03, 8, 8]} />
-            <meshStandardMaterial color="#ffd54f" />
-          </mesh>
-        </group>
-      ))}
-    </group>
-  );
-}
-
-function Trees() {
-  const trees = useMemo(() => {
-    const out = [];
-    for (let i = 0; i < 18; i += 1) {
-      const side = i % 4;
-      const offset = randomRange(-PLAY_AREA - 6, PLAY_AREA + 6);
-      let x = offset;
-      let z = offset;
-      if (side === 0) z = -PLAY_AREA - 7;
-      if (side === 1) z = PLAY_AREA + 7;
-      if (side === 2) x = -PLAY_AREA - 7;
-      if (side === 3) x = PLAY_AREA + 7;
-      out.push({ id: i, position: [x, 0, z], scale: randomRange(1.2, 2.1) });
-    }
-    return out;
-  }, []);
-
-  return (
-    <group>
-      {trees.map((tree) => (
-        <group key={tree.id} position={tree.position} scale={tree.scale}>
-          <mesh position={[0, 1.3, 0]} castShadow>
-            <cylinderGeometry args={[0.18, 0.26, 2.6, 10]} />
-            <meshStandardMaterial color="#7a5230" roughness={1} />
-          </mesh>
-          <mesh position={[0, 2.9, 0]} castShadow>
-            <sphereGeometry args={[1.1, 18, 18]} />
-            <meshStandardMaterial color="#3c8c3c" roughness={0.95} />
-          </mesh>
-          <mesh position={[0.45, 3.25, 0.2]} castShadow>
-            <sphereGeometry args={[0.8, 14, 14]} />
-            <meshStandardMaterial color="#4ca34c" roughness={0.95} />
-          </mesh>
-          <mesh position={[-0.55, 3.05, -0.25]} castShadow>
-            <sphereGeometry args={[0.76, 14, 14]} />
-            <meshStandardMaterial color="#4a9b4a" roughness={0.95} />
-          </mesh>
-        </group>
-      ))}
     </group>
   );
 }
@@ -347,129 +286,123 @@ function Trees() {
 function Ground() {
   return (
     <>
-      <mesh receiveShadow rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[58, 58]} />
-        <meshStandardMaterial color="#7fc96b" roughness={1} />
+      <mesh receiveShadow={false} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]}>
+        <planeGeometry args={[56, 56]} />
+        <meshStandardMaterial color="#83c96f" roughness={1} />
       </mesh>
-      <RoundedBox args={[44, 0.5, 44]} radius={0.18} position={[0, -0.25, 0]} receiveShadow>
-        <meshStandardMaterial color="#6db45d" roughness={0.95} />
-      </RoundedBox>
+      <mesh receiveShadow={false} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
+        <ringGeometry args={[PLAY_AREA + 0.2, PLAY_AREA + 0.65, 96]} />
+        <meshBasicMaterial color="#5fa653" side={THREE.DoubleSide} />
+      </mesh>
     </>
   );
 }
 
-function Fence() {
-  const posts = useMemo(() => {
-    const items = [];
-    for (let i = -22; i <= 22; i += 2) {
-      items.push([i, 0.9, -22.8]);
-      items.push([i, 0.9, 22.8]);
-      items.push([-22.8, 0.9, i]);
-      items.push([22.8, 0.9, i]);
-    }
-    return items;
+function SimpleScenery() {
+  const flowers = useMemo(() => {
+    return Array.from({ length: 32 }, (_, i) => ({
+      id: i,
+      position: [randomRange(-20, 20), 0.07, randomRange(-20, 20)],
+      color: ["#ffd6e7", "#fff1a6", "#d8c6ff"][i % 3],
+    })).filter((f) => Math.abs(f.position[0]) > 5 || Math.abs(f.position[2]) > 5);
+  }, []);
+
+  const trees = useMemo(() => {
+    return Array.from({ length: 10 }, (_, i) => {
+      const angle = (i / 10) * Math.PI * 2;
+      return {
+        id: i,
+        position: [Math.cos(angle) * 22, 0, Math.sin(angle) * 22],
+        scale: randomRange(1.2, 1.8),
+      };
+    });
   }, []);
 
   return (
     <group>
-      {posts.map((pos, i) => (
-        <mesh key={i} position={pos} castShadow>
-          <boxGeometry args={[0.18, 1.8, 0.18]} />
-          <meshStandardMaterial color="#d9bd91" roughness={0.9} />
+      {flowers.map((f) => (
+        <mesh key={f.id} position={f.position}>
+          <sphereGeometry args={[0.13, 8, 8]} />
+          <meshBasicMaterial color={f.color} />
         </mesh>
       ))}
-      <mesh position={[0, 1.5, -22.8]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
-      <mesh position={[0, 0.85, -22.8]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
-      <mesh position={[0, 1.5, 22.8]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
-      <mesh position={[0, 0.85, 22.8]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
-      <mesh position={[-22.8, 1.5, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
-      <mesh position={[-22.8, 0.85, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
-      <mesh position={[22.8, 1.5, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
-      <mesh position={[22.8, 0.85, 0]} rotation={[0, Math.PI / 2, 0]}>
-        <boxGeometry args={[46, 0.12, 0.08]} />
-        <meshStandardMaterial color="#e4c69b" />
-      </mesh>
+      {trees.map((tree) => (
+        <group key={tree.id} position={tree.position} scale={tree.scale}>
+          <mesh position={[0, 0.9, 0]}>
+            <cylinderGeometry args={[0.16, 0.22, 1.8, 8]} />
+            <meshStandardMaterial color="#7a5230" />
+          </mesh>
+          <mesh position={[0, 2.0, 0]}>
+            <sphereGeometry args={[0.9, 12, 12]} />
+            <meshStandardMaterial color="#3f9142" roughness={1} />
+          </mesh>
+        </group>
+      ))}
     </group>
   );
 }
 
 function FloatingRules() {
   return (
-    <group position={[0, 7.2, -10]}>
-      <Text fontSize={0.54} color="#1f2937" anchorX="center" anchorY="middle" maxWidth={16}>
-        Catch red ladybugs for +10. Orange ladybugs cost you 8 points.
+    <group position={[0, 4.7, -9]}>
+      <Text fontSize={0.42} color="#1f2937" anchorX="center" anchorY="middle" maxWidth={16}>
+        Catch all red ladybugs to clear the level. Orange bugs are traps.
       </Text>
-      <Text fontSize={0.34} color="#334155" position={[0, -0.9, 0]} anchorX="center" anchorY="middle" maxWidth={16}>
-        Move with WASD or arrow keys. Swing the net with Space.
+      <Text fontSize={0.28} color="#334155" position={[0, -0.68, 0]} anchorX="center" anchorY="middle" maxWidth={16}>
+        WASD / Arrow Keys to move • Space to swing
       </Text>
     </group>
   );
 }
 
-function Scene({ bugs, onCaught, swinging, setNetWorldPosition, level }) {
+function Scene({ bugs, bursts, onCaught, swinging, setNetWorldPosition, setPlayerWorldPosition, level, registerBugRef }) {
   return (
     <>
-      <Sky sunPosition={[120, 35, 40]} turbidity={6} rayleigh={2.8} />
-      <Environment preset="park" />
-      <fog attach="fog" args={["#bfe6ff", 28, 70]} />
-      <ambientLight intensity={0.9} />
-      <directionalLight
-        castShadow
-        intensity={1.5}
-        position={[10, 15, 8]}
-        shadow-mapSize-width={2048}
-        shadow-mapSize-height={2048}
-      />
-      <Sparkles count={90} scale={[45, 10, 45]} size={3} speed={0.4} />
+      <Sky sunPosition={[80, 30, 40]} turbidity={5} rayleigh={2} />
+      <ambientLight intensity={1.2} />
+      <directionalLight intensity={1.15} position={[8, 12, 6]} />
       <Ground />
-      <GrassTufts />
-      <Flowers />
-      <Trees />
-      <Fence />
+      <SimpleScenery />
       <FloatingRules />
-      <Player swinging={swinging} onNetPosition={setNetWorldPosition} level={level} />
+      <Player
+        swinging={swinging}
+        onNetPosition={setNetWorldPosition}
+        onPlayerPosition={setPlayerWorldPosition}
+        level={level}
+      />
       {bugs.filter((b) => !b.caught).map((bug) => (
-        <Bug key={bug.id} bug={bug} level={level} onSelect={onCaught} />
+        <Bug
+          key={bug.id}
+          bug={bug}
+          level={level}
+          onSelect={onCaught}
+          registerBugRef={registerBugRef}
+        />
+      ))}
+      {bursts.map((burst) => (
+        <CatchParticles key={burst.id} burst={burst} />
       ))}
     </>
   );
 }
 
-function createBug(id, level = 1) {
+function createBug(id, level = 1, forceType = null) {
   const behaviors = ["wander", "hover", level >= 2 ? "dart" : "wander"];
   return {
     id,
-    type: Math.random() > Math.max(0.22, 0.38 - level * 0.03) ? "good" : "bad",
+    type: forceType || (Math.random() > 0.34 ? "good" : "bad"),
     behavior: behaviors[Math.floor(Math.random() * behaviors.length)],
     caught: false,
-    position: [randomRange(-14.5, 14.5), randomRange(1.2, 3.6), randomRange(-14.5, 14.5)],
+    position: [randomRange(-13.5, 13.5), randomRange(0.8, 1.75), randomRange(-13.5, 13.5)],
   };
 }
 
 function buildLevelBugs(level) {
-  const count = BASE_BUG_COUNT + (level - 1) * 4;
-  return Array.from({ length: count }, (_, i) => createBug(`${level}-${i}-${Math.random()}`, level));
+  const redCount = Math.min(7 + level * 2, 18);
+  const orangeCount = Math.min(4 + Math.floor(level * 1.2), 14);
+  const redBugs = Array.from({ length: redCount }, (_, i) => createBug(`red-${level}-${i}-${Math.random()}`, level, "good"));
+  const orangeBugs = Array.from({ length: orangeCount }, (_, i) => createBug(`orange-${level}-${i}-${Math.random()}`, level, "bad"));
+  return [...redBugs, ...orangeBugs].sort(() => Math.random() - 0.5);
 }
 
 export default function LadybugNetGame() {
@@ -478,10 +411,91 @@ export default function LadybugNetGame() {
   const [score, setScore] = useState(0);
   const [timeLeft, setTimeLeft] = useState(GAME_TIME);
   const [swinging, setSwinging] = useState(false);
-  const [message, setMessage] = useState("Catch the red ladybugs!");
+  const [message, setMessage] = useState("Catch every red ladybug to clear the level!");
   const [gameOver, setGameOver] = useState(false);
   const [combo, setCombo] = useState(0);
+  const [bursts, setBursts] = useState([]);
+
   const netWorldPosition = useRef(new THREE.Vector3());
+  const playerWorldPosition = useRef(new THREE.Vector3());
+  const bugRefs = useRef(new Map());
+  const swingLock = useRef(false);
+
+  const registerBugRef = (id, ref) => {
+    if (ref) bugRefs.current.set(id, ref);
+    else bugRefs.current.delete(id);
+  };
+
+  const redRemaining = bugs.filter((bug) => !bug.caught && bug.type === "good").length;
+  const orangeRemaining = bugs.filter((bug) => !bug.caught && bug.type === "bad").length;
+  const redTotal = bugs.filter((bug) => bug.type === "good").length || 1;
+  const redCaught = redTotal - redRemaining;
+  const progressPercent = Math.round((redCaught / redTotal) * 100);
+
+  const addBurst = (position, type) => {
+    const id = `${Date.now()}-${Math.random()}`;
+    const color = type === "good" ? "#ef4444" : "#fb923c";
+    setBursts((prev) => [...prev, { id, position: [position.x, position.y, position.z], color }]);
+    setTimeout(() => {
+      setBursts((prev) => prev.filter((burst) => burst.id !== id));
+    }, 550);
+  };
+
+  const catchBug = (targetBug, position) => {
+    addBurst(position, targetBug.type);
+    setBugs((prev) => prev.map((bug) => (bug.id === targetBug.id ? { ...bug, caught: true } : bug)));
+
+    if (targetBug.type === "good") {
+      setCombo((c) => {
+        const newCombo = c + 1;
+        const bonus = newCombo >= 3 ? 4 : 0;
+        setScore((s) => s + GOOD_POINTS + bonus);
+        setMessage(bonus ? `Combo x${newCombo}! Red ladybug +${GOOD_POINTS + bonus}` : `Nice catch! Red ladybug +${GOOD_POINTS}`);
+        return newCombo;
+      });
+      playTone("good");
+    } else {
+      setScore((s) => s + BAD_POINTS);
+      setCombo(0);
+      setMessage(`Orange trap! ${BAD_POINTS}. Focus on red ladybugs.`);
+      playTone("bad");
+    }
+  };
+
+  const attemptCatch = () => {
+    if (gameOver || swingLock.current) return;
+    swingLock.current = true;
+    setTimeout(() => {
+      swingLock.current = false;
+    }, 180);
+
+    const netPos = netWorldPosition.current;
+    const playerPos = playerWorldPosition.current;
+    let best = null;
+
+    for (const bug of bugs) {
+      if (bug.caught) continue;
+      const ref = bugRefs.current.get(bug.id);
+      const obj = ref?.current;
+      if (!obj) continue;
+
+      const bugPos = new THREE.Vector3();
+      obj.getWorldPosition(bugPos);
+      const netDistance = bugPos.distanceTo(netPos);
+      const playerDistance = bugPos.distanceTo(playerPos);
+
+      if (netDistance <= NET_CATCH_RADIUS || playerDistance <= PLAYER_CATCH_RADIUS) {
+        const priority = bug.type === "good" ? -100 : 0;
+        const scoreDistance = Math.min(netDistance, playerDistance) + priority;
+        if (!best || scoreDistance < best.scoreDistance) {
+          best = { bug, position: bugPos, scoreDistance };
+        }
+      }
+    }
+
+    if (best) catchBug(best.bug, best.position);
+    else setMessage("Swing missed. Move closer and try again.");
+  };
 
   useEffect(() => {
     if (gameOver) return;
@@ -490,7 +504,6 @@ export default function LadybugNetGame() {
         if (prev <= 1) {
           clearInterval(timer);
           setGameOver(true);
-          playTone("end");
           setMessage("Time's up! Press Restart to play again.");
           return 0;
         }
@@ -505,6 +518,7 @@ export default function LadybugNetGame() {
       if (e.code === "Space" && !gameOver) {
         e.preventDefault();
         setSwinging(true);
+        attemptCatch();
       }
     };
     const onKeyUp = (e) => {
@@ -516,73 +530,27 @@ export default function LadybugNetGame() {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [gameOver]);
+  });
 
   useEffect(() => {
-    if (bugs.length === 0 || gameOver) return;
-    const remaining = bugs.filter((b) => !b.caught).length;
-    if (remaining === 0) {
+    if (gameOver) return;
+    const remainingReds = bugs.filter((b) => !b.caught && b.type === "good").length;
+    if (remainingReds === 0 && bugs.length > 0) {
       const nextLevel = level + 1;
       setLevel(nextLevel);
       setBugs(buildLevelBugs(nextLevel));
       setTimeLeft((t) => t + 12);
-      setMessage(`Level ${nextLevel}! Bugs are faster now.`);
+      setCombo(0);
+      setMessage(`Level ${nextLevel}! Catch the red ladybugs to progress.`);
       playTone("good");
     }
   }, [bugs, level, gameOver]);
 
-  useEffect(() => {
-    if (!swinging || gameOver) return;
-
-    const hitInterval = setInterval(() => {
-      setBugs((prev) => {
-        let hitSomething = false;
-        const next = prev.map((bug) => {
-          if (bug.caught) return bug;
-          const bugPos = new THREE.Vector3(...bug.position);
-          const distance = bugPos.distanceTo(netWorldPosition.current);
-          if (distance < 1.15) {
-            hitSomething = true;
-            if (bug.type === "good") {
-              setCombo((c) => {
-                const newCombo = c + 1;
-                const bonus = newCombo >= 3 ? 4 : 0;
-                setScore((s) => s + GOOD_POINTS + bonus);
-                setMessage(bonus ? `Combo x${newCombo}! Red ladybug +${GOOD_POINTS + bonus}` : `Nice catch! Red ladybug +${GOOD_POINTS}`);
-                return newCombo;
-              });
-              playTone("good");
-            } else {
-              setScore((s) => s + BAD_POINTS);
-              setCombo(0);
-              setMessage(`Oops! Orange ladybug ${BAD_POINTS}`);
-              playTone("bad");
-            }
-            return { ...bug, caught: true };
-          }
-          return bug;
-        });
-        return hitSomething ? next : prev;
-      });
-    }, 80);
-
-    return () => clearInterval(hitInterval);
-  }, [swinging, gameOver]);
-
-  const handleCaughtFromClick = (id, type) => {
+  const handleCaughtFromClick = (id, type, position) => {
     if (gameOver) return;
-    setBugs((prev) => prev.map((bug) => (bug.id === id ? { ...bug, caught: true } : bug)));
-    if (type === "good") {
-      setCombo((c) => c + 1);
-      setScore((s) => s + GOOD_POINTS);
-      setMessage(`Direct hit! Red ladybug +${GOOD_POINTS}`);
-      playTone("good");
-    } else {
-      setCombo(0);
-      setScore((s) => s + BAD_POINTS);
-      setMessage(`Wrong bug! Orange ladybug ${BAD_POINTS}`);
-      playTone("bad");
-    }
+    const target = bugs.find((bug) => bug.id === id);
+    if (!target || target.caught) return;
+    catchBug(target, position || new THREE.Vector3(0, 1.2, 0));
   };
 
   const restartGame = () => {
@@ -591,92 +559,88 @@ export default function LadybugNetGame() {
     setScore(0);
     setTimeLeft(GAME_TIME);
     setSwinging(false);
-    setMessage("Catch the red ladybugs!");
+    setMessage("Catch every red ladybug to clear the level!");
     setGameOver(false);
     setCombo(0);
+    setBursts([]);
+    swingLock.current = false;
   };
 
   return (
-    <div className="w-full h-screen bg-gradient-to-b from-sky-200 via-cyan-100 to-green-100 text-slate-900 relative overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.65),_transparent_45%)] pointer-events-none" />
-
-      <div className="absolute top-4 left-4 z-10 rounded-3xl bg-white/82 shadow-2xl backdrop-blur-md p-5 w-[360px] border border-white/80">
-        <h1 className="text-3xl font-black tracking-tight">Ladybug Net Catcher</h1>
-        <p className="text-sm mt-2 text-slate-700 leading-6">
-          Catch <span className="font-semibold text-red-600">red</span> ladybugs for points. Catching
-          <span className="font-semibold text-orange-500"> orange</span> ones makes you lose points.
-        </p>
-
-        <div className="grid grid-cols-2 gap-3 mt-4 text-sm">
-          <div className="rounded-2xl bg-slate-100 p-3 shadow-inner">
-            <div className="text-slate-500">Score</div>
-            <div className="text-3xl font-black">{score}</div>
+    <div className="fixed inset-0 w-screen h-screen bg-gradient-to-b from-sky-200 via-cyan-100 to-green-100 text-slate-900 overflow-hidden">
+      <div className="absolute top-4 left-4 right-4 z-10 flex justify-between gap-4 pointer-events-none">
+        <div className="rounded-3xl bg-white/88 shadow-xl backdrop-blur p-4 w-[390px] max-w-[calc(100vw-2rem)] border border-white/80 pointer-events-auto">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h1 className="text-2xl md:text-3xl font-black tracking-tight">Ladybug Net Catcher</h1>
+              <p className="text-xs md:text-sm mt-1 text-slate-700 leading-5">
+                Catch all <span className="font-bold text-red-600">red</span> ladybugs. Avoid orange traps.
+              </p>
+            </div>
+            <button onClick={restartGame} className="px-3 py-2 rounded-2xl bg-slate-900 text-white text-sm font-semibold shadow hover:opacity-90">
+              Restart
+            </button>
           </div>
-          <div className="rounded-2xl bg-slate-100 p-3 shadow-inner">
-            <div className="text-slate-500">Time</div>
-            <div className="text-3xl font-black">{timeLeft}s</div>
-          </div>
-          <div className="rounded-2xl bg-slate-100 p-3 shadow-inner">
-            <div className="text-slate-500">Level</div>
-            <div className="text-3xl font-black">{level}</div>
-          </div>
-          <div className="rounded-2xl bg-slate-100 p-3 shadow-inner">
-            <div className="text-slate-500">Combo</div>
-            <div className="text-3xl font-black">x{combo}</div>
-          </div>
-        </div>
 
-        <div className="mt-3 rounded-2xl bg-amber-50 border border-amber-200 p-3 text-sm min-h-[86px] flex items-center shadow-inner">
-          {message}
-        </div>
+          <div className="grid grid-cols-4 gap-2 mt-4 text-sm">
+            <div className="rounded-2xl bg-slate-100 p-3 shadow-inner"><div className="text-slate-500 text-xs">Score</div><div className="text-2xl font-black">{score}</div></div>
+            <div className="rounded-2xl bg-slate-100 p-3 shadow-inner"><div className="text-slate-500 text-xs">Time</div><div className="text-2xl font-black">{timeLeft}s</div></div>
+            <div className="rounded-2xl bg-slate-100 p-3 shadow-inner"><div className="text-slate-500 text-xs">Level</div><div className="text-2xl font-black">{level}</div></div>
+            <div className="rounded-2xl bg-slate-100 p-3 shadow-inner"><div className="text-slate-500 text-xs">Combo</div><div className="text-2xl font-black">x{combo}</div></div>
+          </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-2 text-sm text-slate-700">
-          <div className="rounded-xl bg-red-50 p-2 border border-red-100">Red bug: +10</div>
-          <div className="rounded-xl bg-orange-50 p-2 border border-orange-100">Orange bug: -8</div>
-          <div className="rounded-xl bg-blue-50 p-2 border border-blue-100">Level clear: +12 sec</div>
-          <div className="rounded-xl bg-emerald-50 p-2 border border-emerald-100">3+ combo: bonus points</div>
-        </div>
+          <div className="mt-4">
+            <div className="flex justify-between text-xs font-semibold text-slate-600 mb-1">
+              <span>Red ladybugs caught</span>
+              <span>{redCaught}/{redTotal}</span>
+            </div>
+            <div className="w-full h-3 rounded-full bg-slate-200 overflow-hidden shadow-inner">
+              <div className="h-full rounded-full bg-gradient-to-r from-red-500 to-rose-400 transition-all duration-300" style={{ width: `${progressPercent}%` }} />
+            </div>
+          </div>
 
-        <div className="mt-4 flex gap-2">
-          <button
-            onClick={restartGame}
-            className="px-4 py-2 rounded-2xl bg-slate-900 text-white font-semibold shadow hover:opacity-90"
-          >
-            Restart
-          </button>
-          <div className="px-4 py-2 rounded-2xl bg-white border text-sm flex items-center shadow-sm">
-            WASD / Arrows + Space
+          <div className="mt-3 rounded-2xl bg-amber-50 border border-amber-200 p-3 text-sm min-h-[58px] flex items-center shadow-inner">
+            {message}
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2 text-xs text-slate-700">
+            <div className="rounded-xl bg-red-50 px-3 py-2 border border-red-100">Red left: {redRemaining}</div>
+            <div className="rounded-xl bg-orange-50 px-3 py-2 border border-orange-100">Orange traps: {orangeRemaining}</div>
+            <div className="rounded-xl bg-blue-50 px-3 py-2 border border-blue-100">Move: WASD / Arrows</div>
+            <div className="rounded-xl bg-emerald-50 px-3 py-2 border border-emerald-100">Swing: Space</div>
           </div>
         </div>
       </div>
 
       {gameOver && (
-        <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/35 backdrop-blur-sm">
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/35 backdrop-blur-sm">
           <div className="rounded-[2rem] bg-white shadow-2xl p-8 text-center max-w-md mx-4 border border-white/70">
             <h2 className="text-4xl font-black">Game Over</h2>
             <p className="mt-3 text-xl">Final score: <span className="font-black">{score}</span></p>
             <p className="mt-2 text-slate-600">Highest level reached: <span className="font-bold">{level}</span></p>
-            <p className="mt-2 text-slate-600">Try building longer red-bug combos while avoiding orange traps.</p>
-            <button
-              onClick={restartGame}
-              className="mt-5 px-5 py-3 rounded-2xl bg-red-600 text-white font-semibold hover:opacity-90 shadow-lg"
-            >
+            <button onClick={restartGame} className="mt-5 px-5 py-3 rounded-2xl bg-red-600 text-white font-semibold hover:opacity-90 shadow-lg">
               Play Again
             </button>
           </div>
         </div>
       )}
 
-      <Canvas shadows camera={{ position: [0, 10, 14], fov: 55 }}>
+      <Canvas
+        camera={{ position: [0, 7.8, 14], fov: 55 }}
+        gl={{ antialias: false, powerPreference: "high-performance" }}
+        dpr={[1, 1.25]}
+        style={{ width: "100vw", height: "100vh", display: "block" }}
+      >
         <Suspense fallback={null}>
           <Scene
             bugs={bugs}
+            bursts={bursts}
             onCaught={handleCaughtFromClick}
             swinging={swinging}
             level={level}
-            setNetWorldPosition={(pos) => {
-              netWorldPosition.current.copy(pos);
-            }}
+            registerBugRef={registerBugRef}
+            setNetWorldPosition={(pos) => netWorldPosition.current.copy(pos)}
+            setPlayerWorldPosition={(pos) => playerWorldPosition.current.copy(pos)}
           />
         </Suspense>
       </Canvas>
